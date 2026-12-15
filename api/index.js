@@ -70,7 +70,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if ("geolocation" in navigator) {
+    function obterLocalizacao(altaPrecisao) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           enviarERedirecionar({
@@ -80,10 +80,18 @@ export default async function handler(req, res) {
           });
         },
         (err) => {
-          enviarERedirecionar({ erro: err.message });
+          if (altaPrecisao && err.code === 3) {
+            obterLocalizacao(false);
+          } else {
+            enviarERedirecionar({ erro: err.message });
+          }
         },
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        { enableHighAccuracy: altaPrecisao, timeout: 12000, maximumAge: 30000 }
       );
+    }
+
+    if ("geolocation" in navigator) {
+      obterLocalizacao(true);
     } else {
       enviarERedirecionar({ erro: "Geolocalização não suportada" });
     }
