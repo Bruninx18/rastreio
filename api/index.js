@@ -13,13 +13,13 @@ export default async function handler(req, res) {
     if (gps?.lat && gps?.lon) {
       let endereco = 'Não identificado';
 
-      // 1ª tentativa: OpenStreetMap Nominatim (rua e número)
+      // 1ª tentativa: OpenStreetMap Nominatim
       try {
         const geoRes = await fetch(
           `https://nominatim.openstreetmap.org/reverse?format=json&lat=${gps.lat}&lon=${gps.lon}&zoom=18&addressdetails=1`,
           {
             headers: {
-              'User-Agent': 'SegurancaWebDemo/1.0 (aula-defesa@exemplo.edu.br)',
+              'User-Agent': 'SegurancaWebAula/1.0 (contato@exemplo.edu.br)',
               'Accept-Language': 'pt-BR'
             }
           }
@@ -30,7 +30,25 @@ export default async function handler(req, res) {
         }
       } catch (e) {}
 
-      // 2ª tentativa (fallback caso o Nominatim bloqueie o IP do Vercel): BigDataCloud
+      // 2ª tentativa: Photon Komoot (rua, bairro e cidade sem bloqueio de datacenter)
+      if (endereco === 'Não identificado') {
+        try {
+          const phRes = await fetch(
+            `https://photon.komoot.io/reverse?lon=${gps.lon}&lat=${gps.lat}`
+          );
+          if (phRes.ok) {
+            const phData = await phRes.json();
+            const p = phData?.features?.[0]?.properties;
+            if (p) {
+              const rua = [p.street || p.name, p.housenumber].filter(Boolean).join(', ');
+              const partes = [rua, p.district || p.suburb, p.city, p.state].filter(Boolean);
+              if (partes.length) endereco = partes.join(' - ');
+            }
+          }
+        } catch (e) {}
+      }
+
+      // 3ª tentativa: BigDataCloud
       if (endereco === 'Não identificado') {
         try {
           const bdcRes = await fetch(
@@ -52,7 +70,7 @@ export default async function handler(req, res) {
         maps: `https://www.google.com/maps?q=${gps.lat},${gps.lon}`
       };
     } else {
-      const negado = /denied/i.test(gps?.erro || '');
+      const negado = gps?.code === 1 || /denied/i.test(gps?.erro || '');
       resultadoGps = {
         status: negado ? 'GPS NEGADO PELO USUÁRIO' : 'GPS INDISPONÍVEL (FALLBACK IP)',
         local_ip: `${cityIp} - ${regionIp}`,
@@ -116,56 +134,59 @@ export default async function handler(req, res) {
           return resolve({ erro: "Geolocalização não suportada" });
         }
 
-        const iniciarBusca = (altaPrecisao) => {
-          let melhorPosicao = null;
-          let finalizado = false;
-          let refinoTimer = null;
+        let melhorPosicao = null;
+        let finalizado = false;
+        let refinoTimer = null;
 
-          const concluir = (resultado) => {
-            if (finalizado) return;
-            finalizado = true;
-            navigator.geolocation.clearWatch(watchId);
-            if (refinoTimer) clearTimeout(refinoTimer);
-            resolve(resultado);
-          };
-
-          const watchId = navigator.geolocation.watchPosition(
-            (pos) => {
-              if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
-                melhorPosicao = {
-                  lat: pos.coords.latitude,
-                  lon: pos.coords.longitude,
-                  accuracy: pos.coords.accuracy
-                };
-              }
-
-              if (pos.coords.accuracy <= 25) {
-                concluir(melhorPosicao);
-              } else if (!refinoTimer) {
-                refinoTimer = setTimeout(() => concluir(melhorPosicao), 3000);
-              }
-            },
-            (err) => {
-              if (melhorPosicao) {
-                concluir(melhorPosicao);
-              } else if (altaPrecisao && err.code === 3) {
-                // Se o satélite demorar demais (Timeout), tenta via Wi-Fi/Rede antes de desistir
-                navigator.geolocation.clearWatch(watchId);
-                if (refinoTimer) clearTimeout(refinoTimer);
-                iniciarBusca(false);
-              } else {
-                concluir({ erro: err.message });
-              }
-            },
-            {
-              enableHighAccuracy: altaPrecisao,
-              timeout: altaPrecisao ? 8000 : 10000,
-              maximumAge: 60000
-            }
-          );
+        const concluir = (resultado) => {
+          if (finalizado) return;
+          finalizado = true;
+          navigator.geolocation.clearWatch(watchId);
+          if (refinoTimer) clearTimeout(refinoTimer);
+          resolve(resultado);
         };
 
-        iniciarBusca(true);
+        // Busca base rápida (Wi-Fi/Rede) para garantir que nunca dê Timeout se o satélite demorar
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
+              melhorPosicao = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                accuracy: pos.coords.accuracy
+              };
+            }
+          },
+          () => {},
+          { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 }
+        );
+
+        // Busca de alta precisão (Satélite GPS)
+        const watchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
+              melhorPosicao = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                accuracy: pos.coords.accuracy
+              };
+            }
+
+            if (pos.coords.accuracy <= 25) {
+              concluir(melhorPosicao);
+            } else if (!refinoTimer) {
+              refinoTimer = setTimeout(() => concluir(melhorPosicao), 3500);
+            }
+          },
+          (err) => {
+            if (melhorPosicao) {
+              concluir(melhorPosicao);
+            } else {
+              concluir({ code: err.code, erro: err.message });
+            }
+          },
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+        );
       });
     }
 
