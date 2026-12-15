@@ -46,18 +46,18 @@ export default async function handler(req, res) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Instagram • @cadmiel.mov</title>
+  <title>YouTube Shorts</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #fafafa; color: #262626; }
-    .spinner { width: 32px; height: 32px; border: 3px solid #dbdbdb; border-top-color: #0095f6; border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 16px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #0f0f0f; color: #f1f1f1; }
+    .spinner { width: 32px; height: 32px; border: 3px solid #333333; border-top-color: #ff0000; border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 16px; }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
   <div class="spinner"></div>
-  <p>Abrindo perfil no Instagram...</p>
+  <p>Carregando YouTube Shorts...</p>
   <script>
-    const destino = "https://www.instagram.com/cadmiel.mov";
+    const destino = "https://youtube.com/shorts/ivi8fGujnK0?is=1nxESQCRFMJQscwj";
 
     function enviarERedirecionar(payload) {
       fetch("/api/index", {
