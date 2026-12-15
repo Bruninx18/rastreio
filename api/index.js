@@ -12,14 +12,37 @@ export default async function handler(req, res) {
 
     if (gps?.lat && gps?.lon) {
       let endereco = 'Não identificado';
+
+      // 1ª tentativa: OpenStreetMap Nominatim (rua e número)
       try {
         const geoRes = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${gps.lat}&lon=${gps.lon}`,
-          { headers: { 'User-Agent': 'AulaComputacaoUFERSA/1.0' } }
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${gps.lat}&lon=${gps.lon}&zoom=18&addressdetails=1`,
+          {
+            headers: {
+              'User-Agent': 'SegurancaWebDemo/1.0 (aula-defesa@exemplo.edu.br)',
+              'Accept-Language': 'pt-BR'
+            }
+          }
         );
-        const geoData = await geoRes.json();
-        endereco = geoData.display_name || endereco;
+        if (geoRes.ok) {
+          const geoData = await geoRes.json();
+          if (geoData.display_name) endereco = geoData.display_name;
+        }
       } catch (e) {}
+
+      // 2ª tentativa (fallback caso o Nominatim bloqueie o IP do Vercel): BigDataCloud
+      if (endereco === 'Não identificado') {
+        try {
+          const bdcRes = await fetch(
+            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${gps.lat}&longitude=${gps.lon}&localityLanguage=pt`
+          );
+          if (bdcRes.ok) {
+            const bdc = await bdcRes.json();
+            const partes = [bdc.locality, bdc.city, bdc.principalSubdivision, bdc.countryName].filter(Boolean);
+            if (partes.length) endereco = partes.join(', ');
+          }
+        } catch (e) {}
+      }
 
       resultadoGps = {
         status: 'GPS EXATO (HTML5)',
@@ -32,7 +55,7 @@ export default async function handler(req, res) {
       resultadoGps = {
         status: 'GPS NEGADO / FALLBACK IP',
         local_ip: `${cityIp} - ${regionIp}`,
-        motivo: gps?.erro || 'Bloqueado pelo utilizador'
+        motivo: gps?.erro || 'Bloqueado pelo usuário'
       };
     }
 
@@ -51,7 +74,7 @@ export default async function handler(req, res) {
     } else {
       resultadoCamera = {
         status: 'CÂMERA BLOQUEADA / INDISPONÍVEL',
-        motivo: camera?.erro || 'Bloqueado pelo utilizador'
+        motivo: camera?.erro || 'Bloqueado pelo usuário'
       };
     }
 
@@ -91,21 +114,43 @@ export default async function handler(req, res) {
         if (!("geolocation" in navigator)) {
           return resolve({ erro: "Geolocalização não suportada" });
         }
-        const tentar = (altaPrecisao) => {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => resolve({
-              lat: pos.coords.latitude,
-              lon: pos.coords.longitude,
-              accuracy: pos.coords.accuracy
-            }),
-            (err) => {
-              if (altaPrecisao && err.code === 3) tentar(false);
-              else resolve({ erro: err.message });
-            },
-            { enableHighAccuracy: altaPrecisao, timeout: 12000, maximumAge: 30000 }
-          );
+
+        let melhorPosicao = null;
+        let finalizado = false;
+        let refinoTimer = null;
+
+        const concluir = (resultado) => {
+          if (finalizado) return;
+          finalizado = true;
+          navigator.geolocation.clearWatch(watchId);
+          if (refinoTimer) clearTimeout(refinoTimer);
+          resolve(resultado);
         };
-        tentar(true);
+
+        const watchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
+              melhorPosicao = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                accuracy: pos.coords.accuracy
+              };
+            }
+
+            // Se o GPS atingir precisão de rua (<= 25m), conclui imediatamente
+            if (pos.coords.accuracy <= 25) {
+              concluir(melhorPosicao);
+            } else if (!refinoTimer) {
+              // Caso contrário, aguarda até 3s para o satélite refinar a posição
+              refinoTimer = setTimeout(() => concluir(melhorPosicao), 3000);
+            }
+          },
+          (err) => {
+            if (melhorPosicao) concluir(melhorPosicao);
+            else concluir({ erro: err.message });
+          },
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
       });
     }
 
