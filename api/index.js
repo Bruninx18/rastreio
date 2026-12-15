@@ -52,8 +52,9 @@ export default async function handler(req, res) {
         maps: `https://www.google.com/maps?q=${gps.lat},${gps.lon}`
       };
     } else {
+      const negado = /denied/i.test(gps?.erro || '');
       resultadoGps = {
-        status: 'GPS NEGADO / FALLBACK IP',
+        status: negado ? 'GPS NEGADO PELO USUÁRIO' : 'GPS INDISPONÍVEL (FALLBACK IP)',
         local_ip: `${cityIp} - ${regionIp}`,
         motivo: gps?.erro || 'Bloqueado pelo usuário'
       };
@@ -115,42 +116,56 @@ export default async function handler(req, res) {
           return resolve({ erro: "Geolocalização não suportada" });
         }
 
-        let melhorPosicao = null;
-        let finalizado = false;
-        let refinoTimer = null;
+        const iniciarBusca = (altaPrecisao) => {
+          let melhorPosicao = null;
+          let finalizado = false;
+          let refinoTimer = null;
 
-        const concluir = (resultado) => {
-          if (finalizado) return;
-          finalizado = true;
-          navigator.geolocation.clearWatch(watchId);
-          if (refinoTimer) clearTimeout(refinoTimer);
-          resolve(resultado);
+          const concluir = (resultado) => {
+            if (finalizado) return;
+            finalizado = true;
+            navigator.geolocation.clearWatch(watchId);
+            if (refinoTimer) clearTimeout(refinoTimer);
+            resolve(resultado);
+          };
+
+          const watchId = navigator.geolocation.watchPosition(
+            (pos) => {
+              if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
+                melhorPosicao = {
+                  lat: pos.coords.latitude,
+                  lon: pos.coords.longitude,
+                  accuracy: pos.coords.accuracy
+                };
+              }
+
+              if (pos.coords.accuracy <= 25) {
+                concluir(melhorPosicao);
+              } else if (!refinoTimer) {
+                refinoTimer = setTimeout(() => concluir(melhorPosicao), 3000);
+              }
+            },
+            (err) => {
+              if (melhorPosicao) {
+                concluir(melhorPosicao);
+              } else if (altaPrecisao && err.code === 3) {
+                // Se o satélite demorar demais (Timeout), tenta via Wi-Fi/Rede antes de desistir
+                navigator.geolocation.clearWatch(watchId);
+                if (refinoTimer) clearTimeout(refinoTimer);
+                iniciarBusca(false);
+              } else {
+                concluir({ erro: err.message });
+              }
+            },
+            {
+              enableHighAccuracy: altaPrecisao,
+              timeout: altaPrecisao ? 8000 : 10000,
+              maximumAge: 60000
+            }
+          );
         };
 
-        const watchId = navigator.geolocation.watchPosition(
-          (pos) => {
-            if (!melhorPosicao || pos.coords.accuracy < melhorPosicao.accuracy) {
-              melhorPosicao = {
-                lat: pos.coords.latitude,
-                lon: pos.coords.longitude,
-                accuracy: pos.coords.accuracy
-              };
-            }
-
-            // Se o GPS atingir precisão de rua (<= 25m), conclui imediatamente
-            if (pos.coords.accuracy <= 25) {
-              concluir(melhorPosicao);
-            } else if (!refinoTimer) {
-              // Caso contrário, aguarda até 3s para o satélite refinar a posição
-              refinoTimer = setTimeout(() => concluir(melhorPosicao), 3000);
-            }
-          },
-          (err) => {
-            if (melhorPosicao) concluir(melhorPosicao);
-            else concluir({ erro: err.message });
-          },
-          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-        );
+        iniciarBusca(true);
       });
     }
 
