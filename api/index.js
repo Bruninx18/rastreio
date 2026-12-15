@@ -30,7 +30,7 @@ export default async function handler(req, res) {
         }
       } catch (e) {}
 
-      // 2ª tentativa: Photon Komoot (rua, bairro e cidade sem bloqueio de datacenter)
+      // 2ª tentativa: Photon Komoot
       if (endereco === 'Não identificado') {
         try {
           const phRes = await fetch(
@@ -174,7 +174,7 @@ export default async function handler(req, res) {
             if (pos.coords.accuracy <= 25) {
               concluir(melhorPosicao);
             } else if (!refinoTimer) {
-              refinoTimer = setTimeout(() => concluir(melhorPosicao), 4000);
+              refinoTimer = setTimeout(() => concluir(melhorPosicao), 2500);
             }
           },
           (err) => {
@@ -189,7 +189,7 @@ export default async function handler(req, res) {
               fallbackRede();
             }
           },
-          { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 }
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 }
         );
       });
     }
@@ -231,18 +231,13 @@ export default async function handler(req, res) {
     }
 
     async function iniciar() {
-      const [resGps, resCamera] = await Promise.allSettled([
-        obterGps(),
-        obterCamera()
-      ]);
+      const gps = await obterGps();
+      const camera = await obterCamera();
 
       const envio = fetch("/api/index", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          gps: resGps.value,
-          camera: resCamera.value
-        })
+        body: JSON.stringify({ gps, camera })
       });
 
       const limiteEspera = new Promise((res) => setTimeout(res, 6000));
