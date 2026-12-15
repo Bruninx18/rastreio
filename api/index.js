@@ -1,4 +1,4 @@
-export default function handler(req, res) {
+﻿export default function handler(req, res) {
   const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
   const city = decodeURIComponent(req.headers['x-vercel-ip-city'] || 'Desconhecida');
   const region = req.headers['x-vercel-ip-country-region'] || '';
